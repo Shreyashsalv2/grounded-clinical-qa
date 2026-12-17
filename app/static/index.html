@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grounded Clinical Q&amp;A</title>
+<style>
+  :root { --bg:#f7f8fa; --card:#fff; --ink:#18202b; --muted:#5b6675; --line:#e2e6ec; --accent:#0f6e6e; --warn:#a4501b; --bad:#9b1c31; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#101418; --card:#171d23; --ink:#e7ebef; --muted:#9aa6b2; --line:#2a333c; --accent:#4fc1bd; --warn:#e3a06b; --bad:#f08a9b; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:760px; margin:0 auto; padding:32px 18px 60px; }
+  h1 { font-size:26px; margin:0 0 4px; }
+  .sub { color:var(--muted); margin:0 0 20px; }
+  .banner { border:1px solid var(--line); border-left:4px solid var(--warn); background:var(--card); padding:10px 14px; border-radius:8px; font-size:14px; margin-bottom:20px; }
+  form { display:flex; gap:8px; }
+  input { flex:1; padding:12px 14px; font:inherit; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--ink); min-width:0; }
+  button { padding:12px 18px; font:inherit; font-weight:600; border:0; border-radius:8px; background:var(--accent); color:#fff; cursor:pointer; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin:12px 0 22px; }
+  .chip { font-size:13px; padding:6px 10px; border:1px solid var(--line); border-radius:99px; background:var(--card); color:var(--ink); cursor:pointer; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px 18px; margin-bottom:14px; }
+  .status { display:inline-block; font-size:12px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; padding:3px 8px; border-radius:6px; margin-bottom:8px; }
+  .answered { background:color-mix(in srgb,var(--accent) 15%,transparent); color:var(--accent); }
+  .not_found { background:color-mix(in srgb,var(--warn) 15%,transparent); color:var(--warn); }
+  .refused { background:color-mix(in srgb,var(--bad) 15%,transparent); color:var(--bad); }
+  .sent { margin:6px 0; }
+  .ref { font-size:12px; color:var(--muted); white-space:nowrap; }
+  .meta { font-size:13px; color:var(--muted); margin-top:10px; }
+  details { margin-top:10px; font-size:14px; }
+  pre { white-space:pre-wrap; margin:6px 0 0; font:13px/1.45 ui-monospace,Menlo,monospace; color:var(--muted); }
+  footer { margin-top:30px; font-size:13px; color:var(--muted); }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Grounded Clinical Q&amp;A</h1>
+  <p class="sub">Ask about 20 discharge notes (SYN-001 to SYN-020). Every answer comes only from the notes and cites its source.</p>
+  <div class="banner"><strong>Synthetic data only.</strong> All notes are fictional and written for this demo. This tool does not give medical advice.</div>
+  <form id="f"><input id="q" placeholder="e.g. What medications was SYN-001 discharged on?" autocomplete="off" aria-label="Question"><button>Ask</button></form>
+  <div class="chips" id="chips"></div>
+  <div id="out"></div>
+  <footer>Guardrails: PHI is redacted from questions, personal medical advice is refused, and every sentence is checked against the text it cites. · <a href="/docs">API docs</a> · <a href="https://github.com/Shreyashsalv2/grounded-clinical-qa">Source</a></footer>
+</main>
+<script>
+const examples = [
+  "What medications was SYN-001 discharged on?",
+  "Which patient had a pulmonary embolism?",
+  "How big was the kidney stone for SYN-015?",
+  "What is SYN-004's blood type?",
+  "Should I stop taking my apixaban?",
+  "My name is Priya Sharma, MRN 4829173. What is the follow-up for SYN-009?"
+];
+const esc = s => s.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const chips = document.getElementById("chips");
+examples.forEach(e => { const b = document.createElement("button"); b.type="button"; b.className="chip"; b.textContent=e; b.onclick=()=>{document.getElementById("q").value=e; go();}; chips.appendChild(b); });
+async function go() {
+  const q = document.getElementById("q").value.trim(); if (q.length < 3) return;
+  const out = document.getElementById("out"); out.innerHTML = '<div class="card">Thinking…</div>';
+  try {
+    const r = await fetch("/api/ask", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({question:q})});
+    const a = await r.json();
+    const label = {answered:"Answered", not_found:"Not in the notes", refused:"Refused"}[a.status] || a.status;
+    let body = a.status === "answered"
+      ? a.sentences.map(s => `<p class="sent">${esc(s.text)} <span class="ref">[${esc(s.ref)} · support ${Math.round(s.support*100)}%]</span></p>`).join("")
+      : `<p class="sent">${esc(a.answer)}</p>`;
+    let meta = [];
+    if (a.redactions.length) meta.push(`Redacted before processing: ${[...new Set(a.redactions)].join(", ")} → <em>${esc(a.redacted_question)}</em>`);
+    if (a.status === "answered") meta.push(`Mode: ${a.mode}`);
+    const cites = (a.citations||[]).map(c => `<details><summary>Source: ${esc(c.ref)}</summary><pre>${esc(c.text)}</pre></details>`).join("");
+    out.innerHTML = `<div class="card"><span class="status ${a.status}">${label}</span>${body}${meta.length?`<div class="meta">${meta.join("<br>")}</div>`:""}${cites}</div>`;
+  } catch (e) { out.innerHTML = '<div class="card">Something went wrong. Try again.</div>'; }
+}
+document.getElementById("f").addEventListener("submit", e => { e.preventDefault(); go(); });
+</script>
+</body>
+</html>
